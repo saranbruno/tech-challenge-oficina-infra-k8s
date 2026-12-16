@@ -27,10 +27,10 @@ Provisionar na AWS a plataforma onde a aplicação executa e por onde ela é ace
 
 | Branch | Ambiente | Deploy |
 | --- | --- | --- |
-| `staging` | homologação | automático após merge |
-| `main` | produção | automático após merge |
+| `staging` | homologação | automático a cada push |
+| `main` | produção | automático após merge do Pull Request |
 
-As duas branches são protegidas e alteradas somente por Pull Request. A infraestrutura base (rede, cluster e ECR) é compartilhada entre os ambientes; namespaces, API Gateway e target groups são separados por ambiente.
+`staging` é a branch de trabalho e recebe os commits diretamente; `main` é protegida e recebe alterações somente por Pull Request de `staging`. Nenhuma das duas aceita force push ou deleção. A infraestrutura base (rede, cluster e ECR) é compartilhada entre os ambientes; namespaces, API Gateway e target groups são separados por ambiente.
 
 ## Repositórios relacionados
 
