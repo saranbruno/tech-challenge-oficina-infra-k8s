@@ -1,0 +1,64 @@
+name: Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: Stack a destruir (homolog a partir de staging; production e shared a partir de main)
+        type: choice
+        required: true
+        options:
+          - homolog
+          - production
+          - shared
+      confirmation:
+        description: Repita o nome do stack para confirmar
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  STATE_PREFIX: infra-k8s
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  destroy:
+    name: Destruir ${{ inputs.stack }}
+    if: inputs.confirmation == inputs.stack
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.stack == 'homolog' && 'homolog' || 'production' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      STACK: ${{ inputs.stack }}
+      STACK_DIR: environments/${{ inputs.stack }}
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.5
+          terraform_wrapper: false
+
+      - name: Autenticar na AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Destruir stack
+        run: |
+          terraform -chdir="$STACK_DIR" init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$STATE_PREFIX/$STACK/terraform.tfstate"
+          terraform -chdir="$STACK_DIR" destroy -auto-approve -lock-timeout=5m -no-color

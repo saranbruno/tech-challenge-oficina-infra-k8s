@@ -1,0 +1,178 @@
+name: Terraform
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - staging
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  STATE_PREFIX: infra-k8s
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+
+jobs:
+  validate:
+    name: Validar Terraform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.5
+          terraform_wrapper: false
+
+      - name: Configurar tflint
+        uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: v0.66.0
+
+      - name: Verificar formatacao
+        run: terraform fmt -check -recursive
+
+      - name: Validar stacks
+        run: |
+          set -euo pipefail
+          find . -name versions.tf -not -path '*/.terraform/*' -printf '%h\n' | sort | while read -r dir; do
+            terraform -chdir="$dir" init -backend=false
+            terraform -chdir="$dir" validate
+          done
+
+      - name: Inicializar tflint
+        run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Executar tflint
+        run: tflint --recursive --format compact
+
+  plan:
+    name: Plan ${{ matrix.stack }}
+    if: github.event_name == 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        stack:
+          - shared
+          - production
+    env:
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      STACK_DIR: environments/${{ matrix.stack }}
+      STACK: ${{ matrix.stack }}
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.5
+          terraform_wrapper: false
+
+      - name: Autenticar na AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Inicializar backend
+        run: terraform -chdir="$STACK_DIR" init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$STATE_PREFIX/$STACK/terraform.tfstate"
+
+      - name: Planejar
+        run: terraform -chdir="$STACK_DIR" plan -lock-timeout=5m -no-color
+
+  homolog:
+    name: Deploy homologacao
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: homolog
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.5
+          terraform_wrapper: false
+
+      - name: Autenticar na AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Planejar infraestrutura compartilhada
+        run: |
+          terraform -chdir=environments/shared init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$STATE_PREFIX/shared/terraform.tfstate"
+          terraform -chdir=environments/shared plan -lock-timeout=5m -no-color
+
+      - name: Aplicar homologacao
+        run: |
+          terraform -chdir=environments/homolog init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$STATE_PREFIX/homolog/terraform.tfstate"
+          terraform -chdir=environments/homolog plan -lock-timeout=5m -no-color -out=tfplan
+          terraform -chdir=environments/homolog apply -lock-timeout=5m -no-color tfplan
+
+  production:
+    name: Deploy producao
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v7
+
+      - name: Configurar Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.5
+          terraform_wrapper: false
+
+      - name: Autenticar na AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Aplicar infraestrutura compartilhada
+        run: |
+          terraform -chdir=environments/shared init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$STATE_PREFIX/shared/terraform.tfstate"
+          terraform -chdir=environments/shared plan -lock-timeout=5m -no-color -out=tfplan
+          terraform -chdir=environments/shared apply -lock-timeout=5m -no-color tfplan
+
+      - name: Aplicar producao
+        run: |
+          terraform -chdir=environments/production init -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="key=$STATE_PREFIX/production/terraform.tfstate"
+          terraform -chdir=environments/production plan -lock-timeout=5m -no-color -out=tfplan
+          terraform -chdir=environments/production apply -lock-timeout=5m -no-color tfplan
