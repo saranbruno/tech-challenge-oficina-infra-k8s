@@ -1,3 +1,76 @@
 data "aws_caller_identity" "current" {}
 
 data "aws_region" "current" {}
+
+data "aws_iam_role" "pipeline" {
+  for_each = toset(["plan", "homolog", "production"])
+
+  name = "tc-oficina-infra-k8s-${each.key}"
+}
+
+data "aws_iam_role" "cluster_admin" {
+  for_each = toset(var.cluster_admin_role_names)
+
+  name = each.key
+}
+
+module "network" {
+  source = "../../modules/network"
+
+  name         = var.name
+  cluster_name = var.name
+  aws_region   = var.aws_region
+}
+
+module "eks" {
+  source = "../../modules/eks"
+
+  name                     = var.name
+  kubernetes_version       = var.kubernetes_version
+  control_plane_subnet_ids = module.network.private_subnet_ids
+  node_subnet_ids          = module.network.public_subnet_ids
+
+  admin_principal_arns = merge(
+    { "pipeline-production" = data.aws_iam_role.pipeline["production"].arn },
+    { for name, role in data.aws_iam_role.cluster_admin : "pessoa-${name}" => role.arn },
+  )
+
+  viewer_principal_arns = {
+    "pipeline-plan"    = data.aws_iam_role.pipeline["plan"].arn
+    "pipeline-homolog" = data.aws_iam_role.pipeline["homolog"].arn
+  }
+}
+
+module "platform_addons" {
+  source = "../../modules/platform-addons"
+
+  cluster_name      = module.eks.cluster_name
+  aws_region        = var.aws_region
+  vpc_id            = module.network.vpc_id
+  oidc_provider_arn = module.eks.oidc_provider_arn
+  oidc_issuer_url   = module.eks.oidc_issuer_url
+  secrets_prefix    = var.name
+
+  depends_on = [module.eks]
+}
+
+module "ecr" {
+  source = "../../modules/ecr"
+
+  name = var.ecr_repository_name
+}
+
+resource "kubernetes_namespace_v1" "environment" {
+  for_each = var.environments
+
+  metadata {
+    name = each.key
+
+    labels = {
+      "app.kubernetes.io/part-of" = "tech-challenge-oficina"
+      "oficina/environment"       = each.key
+    }
+  }
+
+  depends_on = [module.eks]
+}

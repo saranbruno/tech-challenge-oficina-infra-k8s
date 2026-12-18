@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scale-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-scale-test
+  namespace: scale-test
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: node-scale-test
+  template:
+    metadata:
+      labels:
+        app: node-scale-test
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: pause
+          image: registry.k8s.io/pause:3.10
+          resources:
+            requests:
+              cpu: 1200m
+              memory: 512Mi
+            limits:
+              cpu: 1200m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65535
+            capabilities:
+              drop:
+                - ALL

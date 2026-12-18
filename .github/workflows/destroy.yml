@@ -28,6 +28,7 @@ env:
   STATE_PREFIX: infra-k8s
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
+  TF_VAR_cluster_admin_role_names: ${{ vars.CLUSTER_ADMIN_ROLE_NAMES || '[]' }}
 
 jobs:
   destroy:
