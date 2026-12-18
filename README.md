@@ -162,7 +162,7 @@ A justificativa das permissões e o risco aceito estão na RFC de infraestrutura
 
 ## Configuração do GitHub
 
-Os valores vêm de `terraform -chdir=bootstrap output` e ficam como secrets, para que o ID da conta não apareça nos logs públicos:
+Os valores vêm de `terraform -chdir=bootstrap output` e ficam como secrets, fora do código versionado. O ID da conta não é credencial e aparece nos ARNs dos logs de `plan` e `apply`; o que protege a conta é o trust OIDC restrito por repositório e environment:
 
 | Escopo | Nome | Valor |
 | --- | --- | --- |
