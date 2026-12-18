@@ -162,7 +162,7 @@ A justificativa das permissões e o risco aceito estão na RFC de infraestrutura
 
 ## Configuração do GitHub
 
-Os valores vêm de `terraform -chdir=bootstrap output` e ficam como secrets, para que o ID da conta não apareça nos logs públicos:
+Os valores vêm de `terraform -chdir=bootstrap output` e ficam como secrets, fora do código versionado. O ID da conta não é credencial e aparece nos ARNs dos logs de `plan` e `apply`; o que protege a conta é o trust OIDC restrito por repositório e environment:
 
 | Escopo | Nome | Valor |
 | --- | --- | --- |
@@ -248,6 +248,13 @@ tflint --recursive
 
 ## Situação
 
-Fundação da conta e pipelines implementados no Dia 2 da Fase 3; rede, EKS, addons, ECR e namespaces codificados no Dia 3. O API Gateway entra no Dia 8, as notificações no Dia 11 e a observabilidade nos Dias 12 e 13.
+Fundação da conta e pipelines implementados e aplicados no Dia 2 da Fase 3; rede, EKS, addons, ECR e namespaces aplicados pela `main` no Dia 3, em 2026-12-18.
+
+Validação do cluster em 2026-12-18:
+
+- nó `c7i-flex.large` em `Ready`, `kubectl top nodes` respondendo pelo Metrics Server;
+- Cluster Autoscaler, AWS Load Balancer Controller (2 réplicas), External Secrets Operator (controller, webhook e cert-controller), CoreDNS, VPC CNI e kube-proxy em `Running`;
+- teste de escala de nós (`validation/node-scale-test.yaml`): `pod triggered scale-up: 1->3 (max: 3)` e os três pods em `Running` em 45 segundos; após a remoção do Deployment, `Scale-down: removing empty node` para os dois nós extras cerca de 5 minutos depois, voltando a um nó;
+- ECR: push e pull de imagem de teste, pull pelo nó do cluster, tag imutável recusando sobrescrita e scan no push `COMPLETE`; a imagem de teste foi apagada. O API Gateway entra no Dia 8, as notificações no Dia 11 e a observabilidade nos Dias 12 e 13.
 
 A conta usada está no plano Free da AWS, limitado à região de origem `us-east-2` por uma Service Control Policy da AWS. O Amazon Data Firehose é negado por essa política, o que afeta o envio de métricas e logs ao New Relic previsto para o Dia 12.
