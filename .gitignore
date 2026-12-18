@@ -10,10 +10,12 @@ override.tf.json
 *_override.tf.json
 .terraformrc
 terraform.rc
-*.auto.tfvars
+*.tfvars
+!*.tfvars.example
 secret.env
 kubeconfig
 *.pem
 *.key
 .env
 .DS_Store
+tfplan

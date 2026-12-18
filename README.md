@@ -18,8 +18,8 @@ Provisionar na AWS a plataforma onde a aplicação executa e por onde ela é ace
 ## Tecnologias
 
 - Terraform com state em Amazon S3 e lock nativo;
-- AWS: VPC, EKS, EC2, ECR, API Gateway, Elastic Load Balancing, IAM, Secrets Manager, SES, SNS, CloudWatch e Kinesis Data Firehose;
-- Helm para os componentes do cluster;
+- AWS: VPC, EKS, EC2, ECR, API Gateway, Elastic Load Balancing, IAM, Secrets Manager, SES, SNS, CloudWatch e Amazon Data Firehose;
+- Helm (provider `hashicorp/helm`) e provider `hashicorp/kubernetes` para os componentes e namespaces do cluster;
 - New Relic (provider Terraform `newrelic`);
 - GitHub Actions com OIDC para CI/CD.
 
@@ -27,10 +27,12 @@ Provisionar na AWS a plataforma onde a aplicação executa e por onde ela é ace
 
 | Branch | Ambiente | Deploy |
 | --- | --- | --- |
-| `staging` | homologação | automático após merge |
-| `main` | produção | automático após merge |
+| `staging` | homologação | automático a cada push |
+| `main` | produção | automático após merge do Pull Request |
 
-As duas branches são protegidas e alteradas somente por Pull Request. A infraestrutura base (rede, cluster e ECR) é compartilhada entre os ambientes; namespaces, API Gateway e target groups são separados por ambiente.
+`staging` é a branch de trabalho e recebe os commits diretamente; `main` é protegida e recebe alterações somente por Pull Request de `staging`. Nenhuma das duas aceita force push ou deleção. A infraestrutura base (rede, cluster e ECR) é compartilhada entre os ambientes; namespaces, API Gateway e target groups são separados por ambiente.
+
+Como a `staging` está sempre à frente da `main`, o stack compartilhado (`environments/shared`) é aplicado somente pela `main`, depois do Pull Request. Um push na `staging` apenas planeja o compartilhado e aplica `environments/homolog`; um merge na `main` aplica `environments/shared` e depois `environments/production`.
 
 ## Repositórios relacionados
 
@@ -41,6 +43,209 @@ As duas branches são protegidas e alteradas somente por Pull Request. A infraes
 | `saranbruno/tech-challenge-oficina-infra-k8s` (este) | Infraestrutura Kubernetes, rede, API Gateway e observabilidade (Terraform) |
 | `saranbruno/tech-challenge-oficina-infra-db` | Infraestrutura do banco de dados gerenciado (Terraform) |
 
+## Arquitetura deste repositório
+
+```mermaid
+flowchart LR
+    subgraph GitHub["GitHub Actions"]
+        PR["Pull Request para main"]
+        STG["push em staging<br/>environment homolog"]
+        MAIN["merge em main<br/>environment production"]
+    end
+
+    subgraph AWS["Conta AWS (us-east-2)"]
+        OIDC["IAM OIDC provider<br/>token.actions.githubusercontent.com"]
+        PLAN["Role tc-oficina-infra-k8s-plan<br/>ReadOnlyAccess + lock do state"]
+        HOM["Role tc-oficina-infra-k8s-homolog"]
+        PROD["Role tc-oficina-infra-k8s-production"]
+        S3[("S3 tc-oficina-tfstate-&lt;conta&gt;<br/>versionado, criptografado, lock nativo")]
+        BUDGET["AWS Budget mensal<br/>alertas por e-mail"]
+    end
+
+    PR -- "AssumeRoleWithWebIdentity<br/>sub: repo:dono@id/repo@id:pull_request" --> OIDC --> PLAN
+    STG -- "sub: environment:homolog" --> OIDC --> HOM
+    MAIN -- "sub: environment:production" --> OIDC --> PROD
+    PLAN -- "plan shared e production" --> S3
+    HOM -- "plan shared e apply homolog" --> S3
+    PROD -- "apply shared e production" --> S3
+```
+
+O diagrama acima mostra a fundação da conta e o fluxo dos pipelines. O stack compartilhado provisiona a plataforma abaixo:
+
+```mermaid
+flowchart TB
+    subgraph VPC["VPC 10.40.0.0/16 (duas AZs)"]
+        subgraph PUB["Subnets públicas (10.40.0.0/20 e 10.40.16.0/20)"]
+            NG["Managed node group t3.medium<br/>mínimo 1, máximo 3<br/>IMDSv2, EBS gp3 criptografado"]
+        end
+        subgraph PRIV["Subnets privadas (10.40.128.0/20 e 10.40.144.0/20), sem rota para a internet"]
+            CP["ENIs do plano de controle EKS"]
+            VPCE["VPC Endpoint<br/>Secrets Manager"]
+            SGL["Security Group da Function<br/>saída 443 ao endpoint e 5432 às subnets privadas"]
+        end
+        IGW["Internet Gateway"]
+    end
+
+    subgraph EKS["EKS 1.37 (autenticação por access entries)"]
+        ADDONS["Addons gerenciados<br/>VPC CNI com prefix delegation, kube-proxy,<br/>CoreDNS, Metrics Server"]
+        HELM["Helm com IRSA<br/>Cluster Autoscaler, AWS Load Balancer Controller,<br/>External Secrets Operator"]
+        NS["Namespaces homolog e production"]
+    end
+
+    ECR[("ECR tech-challenge-oficina<br/>tags imutáveis, scan on push")]
+    ASG["Auto Scaling Group do node group"]
+
+    NG --> IGW
+    NG --> CP
+    HELM -- "SetDesiredCapacity" --> ASG --> NG
+    NG -- "pull pela role do nó" --> ECR
+    SGL --> VPCE
+```
+
+Os nós ficam em subnets públicas, sem NAT Gateway, e só recebem tráfego do próprio cluster; a justificativa e a mitigação estão na RFC de rede, no repositório da aplicação. API Gateway e observabilidade são acrescentados aqui nos dias em que forem criados.
+
+## Estrutura
+
+| Caminho | Conteúdo |
+| --- | --- |
+| `bootstrap/` | Fundação da conta, aplicada uma única vez localmente: bucket do state, OIDC do GitHub, roles por repositório e AWS Budget |
+| `environments/shared/` | Infraestrutura compartilhada entre os ambientes, aplicada pela `main`: rede, EKS, addons, ECR e namespaces |
+| `modules/network/` | VPC, subnets públicas e privadas, Internet Gateway, rotas, Security Group da Function e VPC Endpoint do Secrets Manager |
+| `modules/eks/` | Cluster EKS, roles do cluster e dos nós, launch template, managed node group, addons gerenciados, provedor OIDC do IRSA e access entries |
+| `modules/platform-addons/` | Roles IRSA e releases Helm do Cluster Autoscaler, do AWS Load Balancer Controller e do External Secrets Operator |
+| `modules/ecr/` | Repositório ECR da aplicação com lifecycle policy |
+| `validation/node-scale-test.yaml` | Deployment temporário que força o Cluster Autoscaler a criar nós |
+| `environments/homolog/` | Recursos exclusivos de homologação, aplicados pela `staging` |
+| `environments/production/` | Recursos exclusivos de produção, aplicados pela `main` |
+| `.github/workflows/terraform.yml` | Validação, plan e apply |
+| `.github/workflows/destroy.yml` | Destruição manual e confirmada de um stack |
+
+Os stacks usam backend S3 com `use_lockfile`; o bucket e a chave de cada state são informados no `terraform init`. As chaves seguem `infra-k8s/<stack>/terraform.tfstate`; o próprio bootstrap usa `bootstrap/terraform.tfstate`.
+
+## Pré-requisitos
+
+- Terraform 1.16.5 e tflint 0.66.0;
+- AWS CLI v2 com um perfil administrativo da conta (somente para o bootstrap);
+- GitHub CLI autenticado, para cadastrar environments e secrets.
+
+## Bootstrap da conta (uma única vez)
+
+O bucket do state precisa existir antes do primeiro `init`. Ele é criado pelo AWS CLI e, em seguida, importado e configurado pelo Terraform:
+
+```bash
+export AWS_PROFILE=tech-challenge
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+BUCKET="tc-oficina-tfstate-${ACCOUNT_ID}"
+aws s3api create-bucket --bucket "$BUCKET" --region us-east-2 --create-bucket-configuration LocationConstraint=us-east-2
+
+cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
+```
+
+Edite `bootstrap/terraform.tfvars` com o nome do bucket e os e-mails do alerta. O arquivo é ignorado pelo Git e não deve ser versionado. Com `budget_alert_emails = []`, o budget é criado sem alertas; eles passam a existir no `apply` seguinte, depois de informado o e-mail. Depois:
+
+```bash
+terraform -chdir=bootstrap init -backend-config="bucket=${BUCKET}"
+terraform -chdir=bootstrap plan -out=tfplan
+terraform -chdir=bootstrap apply tfplan
+terraform -chdir=bootstrap output
+```
+
+Recursos criados:
+
+- bucket S3 do state com versionamento, criptografia SSE-S3, bloqueio de acesso público, `BucketOwnerEnforced`, política que nega transporte sem TLS e expiração de versões antigas após 90 dias;
+- provedor OIDC `token.actions.githubusercontent.com`;
+- para `tech-challenge-oficina-infra-k8s` e `tech-challenge-oficina-infra-db`: role de plan (`ReadOnlyAccess`, leitura do state e escrita apenas dos arquivos `.tflock` do próprio prefixo), aceita somente em `pull_request`; e roles de apply `homolog` e `production` (`AdministratorAccess`), aceitas somente nos GitHub Environments de mesmo nome do repositório;
+- as condições de confiança usam o subject imutável do token OIDC do GitHub, `repo:<dono>@<id do dono>/<repositório>@<id do repositório>:...`, emitido por padrão nos repositórios novos; os identificadores numéricos são públicos e ficam nas variáveis `github_owner_id` e `repositories` (`gh api repos/<dono>/<repositório>/actions/oidc/customization/sub` mostra o prefixo esperado);
+- AWS Budget `tc-oficina-mensal` com alertas em 50%, 80% e 100% do gasto real e em 100% da previsão.
+
+A justificativa das permissões e o risco aceito estão na RFC de infraestrutura compartilhada e custo, no repositório da aplicação.
+
+## Configuração do GitHub
+
+Os valores vêm de `terraform -chdir=bootstrap output` e ficam como secrets, para que o ID da conta não apareça nos logs públicos:
+
+| Escopo | Nome | Valor |
+| --- | --- | --- |
+| Repositório | `TF_STATE_BUCKET` | `state_bucket` |
+| Repositório | `AWS_PLAN_ROLE_ARN` | `plan_role_arns["infra-k8s"]` |
+| Environment `homolog` | `AWS_ROLE_ARN` | `environment_role_arns["infra-k8s-homolog"]` |
+| Environment `production` | `AWS_ROLE_ARN` | `environment_role_arns["infra-k8s-production"]` |
+
+Variável do repositório (não sensível):
+
+| Nome | Valor |
+| --- | --- |
+| `CLUSTER_ADMIN_ROLE_NAMES` | Lista JSON com os nomes das roles IAM das pessoas que administram o cluster, por exemplo `["NomeDaRole"]`. Sem a variável, só os pipelines acessam o cluster |
+
+O environment `homolog` aceita deploy somente da branch `staging`, e o `production` somente da `main`.
+
+## Pipelines
+
+| Evento | Jobs |
+| --- | --- |
+| Pull Request para `main` | `terraform fmt -check`, `init -backend=false` e `validate` em todos os stacks, `tflint`; `plan` de `shared` e `production` com a role somente leitura |
+| Push em `staging` | validação; `plan` de `shared`; `plan` e `apply` de `homolog` |
+| Merge em `main` | validação; `plan` e `apply` de `shared` e depois de `production` |
+| Manual (`destroy.yml`) | `destroy` do stack escolhido, somente se o nome for repetido na confirmação; `homolog` a partir da `staging` e `shared` ou `production` a partir da `main` |
+
+Para desligar o ambiente, destrua na ordem `homolog`, `production` e `shared`. O bootstrap não tem workflow de destroy, e o bucket do state é protegido por `prevent_destroy`.
+
+## Plataforma Kubernetes
+
+### Recursos do stack compartilhado
+
+- VPC `10.40.0.0/16` em duas AZs, com subnets públicas para os nós e privadas para o plano de controle, o RDS e a Function. As subnets privadas não têm rota para a internet.
+- VPC Interface Endpoint do Secrets Manager, com DNS privado, numa subnet privada; o Security Group da Function só sai para esse endpoint (443) e para as subnets privadas (5432). O Security Group padrão da VPC fica sem regras.
+- EKS 1.37, a versão padrão do EKS em 2026-12-17, com política de suporte `STANDARD` para não entrar em suporte estendido pago. Endpoint da API público e privado; a autenticação é feita somente por access entries.
+- Managed node group `t3.medium` (mínimo 1, máximo 3) em AL2023, com IMDSv2 obrigatório, volume gp3 criptografado e `maxPods` 110, habilitado pela prefix delegation do VPC CNI. A role dos nós tem `AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy` e `AmazonEC2ContainerRegistryPullOnly`.
+- Addons gerenciados VPC CNI, kube-proxy, CoreDNS e Metrics Server, com versões fixadas.
+- Releases Helm com IRSA: Cluster Autoscaler 9.61.0 (descoberta pelas tags do Auto Scaling Group, escala restrita aos grupos do próprio cluster, remoção de nó ocioso após 5 minutos), AWS Load Balancer Controller 3.8.0 (política IAM oficial da versão) e External Secrets Operator 2.15.0 (leitura apenas dos segredos com prefixo `tc-oficina/`).
+- Namespaces `homolog` e `production`.
+- ECR `tech-challenge-oficina` com tags imutáveis, scan on push, criptografia AES-256, expiração de imagens sem tag após 7 dias e retenção das 30 imagens mais recentes. `force_delete` permite o desligamento sob demanda.
+
+### Acessos ao cluster
+
+| Principal | Política de acesso |
+| --- | --- |
+| Role `tc-oficina-infra-k8s-production` (aplica o stack) | `AmazonEKSClusterAdminPolicy` |
+| Roles listadas em `CLUSTER_ADMIN_ROLE_NAMES` | `AmazonEKSClusterAdminPolicy` |
+| Roles `tc-oficina-infra-k8s-plan` e `-homolog` (somente plan do compartilhado) | `AmazonEKSAdminViewPolicy` |
+
+```bash
+aws eks update-kubeconfig --name tc-oficina --region us-east-2
+kubectl get nodes,pods -A
+kubectl top nodes
+```
+
+### Teste de escala de nós
+
+```bash
+kubectl apply -f validation/node-scale-test.yaml
+kubectl -n scale-test get pods -o wide -w
+kubectl get nodes -w
+kubectl delete -f validation/node-scale-test.yaml
+```
+
+Cada réplica reserva 1,2 vCPU; com três réplicas, o node group precisa de nós adicionais, que o Cluster Autoscaler cria e remove cerca de 5 minutos depois da exclusão do Deployment.
+
+### Custo estimado
+
+Com o stack compartilhado ligado em `us-east-2`, preços de tabela sob demanda: plano de controle EKS (US$ 0,10/h), um nó `t3.medium` (US$ 0,0416/h), VPC Endpoint numa AZ (US$ 0,01/h), IPv4 público do nó (US$ 0,005/h) e 20 GiB de gp3, cerca de US$ 3,80 por dia, mais US$ 1 por dia a cada nó adicional criado pelo autoscaler. A medição real fica no progresso do projeto.
+
+## Validação local
+
+```bash
+terraform fmt -check -recursive
+for dir in bootstrap environments/shared environments/homolog environments/production modules/network modules/eks modules/platform-addons modules/ecr; do
+  terraform -chdir="$dir" init -backend=false
+  terraform -chdir="$dir" validate
+done
+tflint --init
+tflint --recursive
+```
+
 ## Situação
 
-Repositório criado no Dia 1 da Fase 3. A fundação da conta e os pipelines entram no Dia 2, o cluster no Dia 3, o API Gateway no Dia 8, as notificações no Dia 11 e a observabilidade nos Dias 12 e 13. As instruções de execução e o diagrama da arquitetura deste repositório são atualizados a cada etapa.
+Fundação da conta e pipelines implementados no Dia 2 da Fase 3; rede, EKS, addons, ECR e namespaces codificados no Dia 3. O API Gateway entra no Dia 8, as notificações no Dia 11 e a observabilidade nos Dias 12 e 13.
+
+A conta usada está no plano Free da AWS, limitado à região de origem `us-east-2` por uma Service Control Policy da AWS. O Amazon Data Firehose é negado por essa política, o que afeta o envio de métricas e logs ao New Relic previsto para o Dia 12.
