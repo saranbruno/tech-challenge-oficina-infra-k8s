@@ -1,6 +1,11 @@
 locals {
   oidc_host = "token.actions.githubusercontent.com"
 
+  subject_prefixes = {
+    for key, repository in var.repositories :
+    key => "repo:${var.github_owner}@${var.github_owner_id}/${repository.name}@${repository.id}"
+  }
+
   environment_roles = {
     for pair in setproduct(keys(var.repositories), ["homolog", "production"]) :
     "${pair[0]}-${pair[1]}" => {
@@ -36,7 +41,7 @@ data "aws_iam_policy_document" "plan_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_owner}/${each.value.name}:pull_request"]
+      values   = ["${local.subject_prefixes[each.key]}:pull_request"]
     }
   }
 }
@@ -117,7 +122,7 @@ data "aws_iam_policy_document" "environment_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_owner}/${var.repositories[each.value.repository].name}:environment:${each.value.environment}"]
+      values   = ["${local.subject_prefixes[each.value.repository]}:environment:${each.value.environment}"]
     }
   }
 }

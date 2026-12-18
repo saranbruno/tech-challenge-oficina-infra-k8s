@@ -62,7 +62,7 @@ flowchart LR
         BUDGET["AWS Budget mensal<br/>alertas por e-mail"]
     end
 
-    PR -- "AssumeRoleWithWebIdentity<br/>sub: pull_request" --> OIDC --> PLAN
+    PR -- "AssumeRoleWithWebIdentity<br/>sub: repo:dono@id/repo@id:pull_request" --> OIDC --> PLAN
     STG -- "sub: environment:homolog" --> OIDC --> HOM
     MAIN -- "sub: environment:production" --> OIDC --> PROD
     PLAN -- "plan shared e production" --> S3
@@ -155,6 +155,7 @@ Recursos criados:
 - bucket S3 do state com versionamento, criptografia SSE-S3, bloqueio de acesso público, `BucketOwnerEnforced`, política que nega transporte sem TLS e expiração de versões antigas após 90 dias;
 - provedor OIDC `token.actions.githubusercontent.com`;
 - para `tech-challenge-oficina-infra-k8s` e `tech-challenge-oficina-infra-db`: role de plan (`ReadOnlyAccess`, leitura do state e escrita apenas dos arquivos `.tflock` do próprio prefixo), aceita somente em `pull_request`; e roles de apply `homolog` e `production` (`AdministratorAccess`), aceitas somente nos GitHub Environments de mesmo nome do repositório;
+- as condições de confiança usam o subject imutável do token OIDC do GitHub, `repo:<dono>@<id do dono>/<repositório>@<id do repositório>:...`, emitido por padrão nos repositórios novos; os identificadores numéricos são públicos e ficam nas variáveis `github_owner_id` e `repositories` (`gh api repos/<dono>/<repositório>/actions/oidc/customization/sub` mostra o prefixo esperado);
 - AWS Budget `tc-oficina-mensal` com alertas em 50%, 80% e 100% do gasto real e em 100% da previsão.
 
 A justificativa das permissões e o risco aceito estão na RFC de infraestrutura compartilhada e custo, no repositório da aplicação.

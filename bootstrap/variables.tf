@@ -20,14 +20,21 @@ variable "github_owner" {
   default     = "saranbruno"
 }
 
+variable "github_owner_id" {
+  description = "Identificador numerico do dono dos repositorios, usado no subject imutavel do token OIDC do GitHub."
+  type        = number
+  default     = 227184009
+}
+
 variable "repositories" {
-  description = "Repositorios que recebem roles OIDC, indexados pelo prefixo das chaves de state."
+  description = "Repositorios que recebem roles OIDC, com nome e identificador numerico, indexados pelo prefixo das chaves de state."
   type = map(object({
     name = string
+    id   = number
   }))
   default = {
-    "infra-k8s" = { name = "tech-challenge-oficina-infra-k8s" }
-    "infra-db"  = { name = "tech-challenge-oficina-infra-db" }
+    "infra-k8s" = { name = "tech-challenge-oficina-infra-k8s", id = 1497091170 }
+    "infra-db"  = { name = "tech-challenge-oficina-infra-db", id = 1497091295 }
   }
 }
 
