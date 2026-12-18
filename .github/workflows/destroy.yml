@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: us-east-1
+  AWS_REGION: us-east-2
   STATE_PREFIX: infra-k8s
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"

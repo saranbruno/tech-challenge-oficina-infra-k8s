@@ -53,7 +53,7 @@ flowchart LR
         MAIN["merge em main<br/>environment production"]
     end
 
-    subgraph AWS["Conta AWS (us-east-1)"]
+    subgraph AWS["Conta AWS (us-east-2)"]
         OIDC["IAM OIDC provider<br/>token.actions.githubusercontent.com"]
         PLAN["Role tc-oficina-infra-k8s-plan<br/>ReadOnlyAccess + lock do state"]
         HOM["Role tc-oficina-infra-k8s-homolog"]
@@ -99,12 +99,12 @@ O bucket do state precisa existir antes do primeiro `init`. Ele é criado pelo A
 export AWS_PROFILE=tech-challenge
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 BUCKET="tc-oficina-tfstate-${ACCOUNT_ID}"
-aws s3api create-bucket --bucket "$BUCKET" --region us-east-1
+aws s3api create-bucket --bucket "$BUCKET" --region us-east-2 --create-bucket-configuration LocationConstraint=us-east-2
 
 cp bootstrap/terraform.tfvars.example bootstrap/terraform.tfvars
 ```
 
-Edite `bootstrap/terraform.tfvars` com o nome do bucket e os e-mails do alerta. O arquivo é ignorado pelo Git e não deve ser versionado. Depois:
+Edite `bootstrap/terraform.tfvars` com o nome do bucket e os e-mails do alerta. O arquivo é ignorado pelo Git e não deve ser versionado. Com `budget_alert_emails = []`, o budget é criado sem alertas; eles passam a existir no `apply` seguinte, depois de informado o e-mail. Depois:
 
 ```bash
 terraform -chdir=bootstrap init -backend-config="bucket=${BUCKET}"

@@ -15,7 +15,7 @@ resource "aws_budgets_budget" "monthly" {
   time_unit    = "MONTHLY"
 
   dynamic "notification" {
-    for_each = local.budget_notifications
+    for_each = length(var.budget_alert_emails) > 0 ? local.budget_notifications : []
 
     content {
       comparison_operator        = "GREATER_THAN"

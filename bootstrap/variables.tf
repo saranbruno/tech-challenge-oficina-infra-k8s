@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "Regiao AWS de todos os recursos do projeto."
   type        = string
-  default     = "us-east-1"
+  default     = "us-east-2"
 }
 
 variable "state_bucket_name" {
@@ -43,11 +43,12 @@ variable "budget_limit_usd" {
 }
 
 variable "budget_alert_emails" {
-  description = "Destinatarios dos alertas do AWS Budget, informados somente em arquivo local nao versionado."
+  description = "Destinatarios dos alertas do AWS Budget, informados somente em arquivo local nao versionado. Sem destinatarios, o budget e criado sem alertas."
   type        = list(string)
+  default     = []
 
   validation {
-    condition     = length(var.budget_alert_emails) > 0 && alltrue([for email in var.budget_alert_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email))])
-    error_message = "Informe ao menos um e-mail valido."
+    condition     = alltrue([for email in var.budget_alert_emails : can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", email))])
+    error_message = "Todos os destinatarios devem ser e-mails validos."
   }
 }
