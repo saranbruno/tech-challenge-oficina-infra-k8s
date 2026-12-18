@@ -76,7 +76,7 @@ O diagrama acima mostra a fundação da conta e o fluxo dos pipelines. O stack c
 flowchart TB
     subgraph VPC["VPC 10.40.0.0/16 (duas AZs)"]
         subgraph PUB["Subnets públicas (10.40.0.0/20 e 10.40.16.0/20)"]
-            NG["Managed node group t3.medium<br/>mínimo 1, máximo 3<br/>IMDSv2, EBS gp3 criptografado"]
+            NG["Managed node group c7i-flex.large<br/>mínimo 1, máximo 3<br/>IMDSv2, EBS gp3 criptografado"]
         end
         subgraph PRIV["Subnets privadas (10.40.128.0/20 e 10.40.144.0/20), sem rota para a internet"]
             CP["ENIs do plano de controle EKS"]
@@ -197,7 +197,7 @@ Para desligar o ambiente, destrua na ordem `homolog`, `production` e `shared`. O
 - VPC `10.40.0.0/16` em duas AZs, com subnets públicas para os nós e privadas para o plano de controle, o RDS e a Function. As subnets privadas não têm rota para a internet.
 - VPC Interface Endpoint do Secrets Manager, com DNS privado, numa subnet privada; o Security Group da Function só sai para esse endpoint (443) e para as subnets privadas (5432). O Security Group padrão da VPC fica sem regras.
 - EKS 1.37, a versão padrão do EKS em 2026-12-17, com política de suporte `STANDARD` para não entrar em suporte estendido pago. Endpoint da API público e privado; a autenticação é feita somente por access entries.
-- Managed node group `t3.medium` (mínimo 1, máximo 3) em AL2023, com IMDSv2 obrigatório, volume gp3 criptografado e `maxPods` 110, habilitado pela prefix delegation do VPC CNI. A role dos nós tem `AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy` e `AmazonEC2ContainerRegistryPullOnly`.
+- Managed node group `c7i-flex.large` (2 vCPU e 4 GiB; mínimo 1, máximo 3) em AL2023, com IMDSv2 obrigatório, volume gp3 criptografado e `maxPods` 110, habilitado pela prefix delegation do VPC CNI. A role dos nós tem `AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy` e `AmazonEC2ContainerRegistryPullOnly`.
 - Addons gerenciados VPC CNI, kube-proxy, CoreDNS e Metrics Server, com versões fixadas.
 - Releases Helm com IRSA: Cluster Autoscaler 9.61.0 (descoberta pelas tags do Auto Scaling Group, escala restrita aos grupos do próprio cluster, remoção de nó ocioso após 5 minutos), AWS Load Balancer Controller 3.8.0 (política IAM oficial da versão) e External Secrets Operator 2.15.0 (leitura apenas dos segredos com prefixo `tc-oficina/`).
 - Namespaces `homolog` e `production`.
@@ -230,7 +230,9 @@ Cada réplica reserva 1,2 vCPU; com três réplicas, o node group precisa de nó
 
 ### Custo estimado
 
-Com o stack compartilhado ligado em `us-east-2`, preços de tabela sob demanda: plano de controle EKS (US$ 0,10/h), um nó `t3.medium` (US$ 0,0416/h), VPC Endpoint numa AZ (US$ 0,01/h), IPv4 público do nó (US$ 0,005/h) e 20 GiB de gp3, cerca de US$ 3,80 por dia, mais US$ 1 por dia a cada nó adicional criado pelo autoscaler. A medição real fica no progresso do projeto.
+Com o stack compartilhado ligado em `us-east-2`, preços de tabela sob demanda: plano de controle EKS (US$ 0,10/h), um nó `c7i-flex.large` (US$ 0,0848/h), VPC Endpoint numa AZ (US$ 0,01/h), IPv4 público do nó (US$ 0,005/h) e 20 GiB de gp3, cerca de US$ 4,85 por dia, mais cerca de US$ 2,15 por dia a cada nó adicional criado pelo autoscaler.
+
+A conta está no plano Free da AWS, que só aceita tipos de instância elegíveis ao Free Tier (`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true`): `t3.medium` é recusado em `RunInstances`, e `c7i-flex.large` é o tipo elegível com a mesma capacidade (2 vCPU e 4 GiB). Numa conta paga, `node_instance_type = "t3.medium"` reduz o custo do nó pela metade. A medição real fica no progresso do projeto.
 
 ## Validação local
 
