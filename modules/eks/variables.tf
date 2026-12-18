@@ -27,7 +27,7 @@ variable "public_access_cidrs" {
 variable "node_instance_type" {
   description = "Tipo de instancia dos nos."
   type        = string
-  default     = "t3.medium"
+  default     = "c7i-flex.large"
 }
 
 variable "node_min_size" {
