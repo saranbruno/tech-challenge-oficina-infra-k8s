@@ -256,6 +256,7 @@ Validação do cluster em 2026-12-18:
 - nó `c7i-flex.large` em `Ready`, `kubectl top nodes` respondendo pelo Metrics Server;
 - Cluster Autoscaler, AWS Load Balancer Controller (2 réplicas), External Secrets Operator (controller, webhook e cert-controller), CoreDNS, VPC CNI e kube-proxy em `Running`;
 - teste de escala de nós (`validation/node-scale-test.yaml`): `pod triggered scale-up: 1->3 (max: 3)` e os três pods em `Running` em 45 segundos; após a remoção do Deployment, `Scale-down: removing empty node` para os dois nós extras cerca de 5 minutos depois, voltando a um nó;
+- acesso do pipeline do `infra-db` restrito ao namespace do próprio ambiente (`AmazonEKSEditPolicy`) e entrada 443 do cluster no VPC Endpoint do Secrets Manager, aplicados pela `main` no Dia 4, em 2026-12-19; o Job de provisionamento do banco concluiu nos dois namespaces;
 - ECR: push e pull de imagem de teste, pull pelo nó do cluster, tag imutável recusando sobrescrita e scan no push `COMPLETE`; a imagem de teste foi apagada. O API Gateway entra no Dia 8, as notificações no Dia 11 e a observabilidade nos Dias 12 e 13.
 
 A conta usada está no plano Free da AWS, limitado à região de origem `us-east-2` por uma Service Control Policy da AWS. O Amazon Data Firehose é negado por essa política, o que afeta o envio de métricas e logs ao New Relic previsto para o Dia 12.
