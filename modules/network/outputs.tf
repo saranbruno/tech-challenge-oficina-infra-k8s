@@ -37,3 +37,8 @@ output "secretsmanager_endpoint_id" {
   description = "ID do VPC Interface Endpoint do Secrets Manager."
   value       = aws_vpc_endpoint.secretsmanager.id
 }
+
+output "vpc_endpoints_security_group_id" {
+  description = "Security Group dos VPC Interface Endpoints."
+  value       = aws_security_group.vpc_endpoints.id
+}
