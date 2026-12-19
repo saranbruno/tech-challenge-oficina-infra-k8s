@@ -8,6 +8,12 @@ data "aws_iam_role" "pipeline" {
   name = "tc-oficina-infra-k8s-${each.key}"
 }
 
+data "aws_iam_role" "database_pipeline" {
+  for_each = var.environments
+
+  name = "tc-oficina-infra-db-${each.key}"
+}
+
 data "aws_iam_role" "cluster_admin" {
   for_each = toset(var.cluster_admin_role_names)
 
@@ -38,6 +44,14 @@ module "eks" {
   viewer_principal_arns = {
     "pipeline-plan"    = data.aws_iam_role.pipeline["plan"].arn
     "pipeline-homolog" = data.aws_iam_role.pipeline["homolog"].arn
+  }
+
+  namespace_editor_principals = {
+    for environment, role in data.aws_iam_role.database_pipeline :
+    "pipeline-infra-db-${environment}" => {
+      principal_arn = role.arn
+      namespaces    = [environment]
+    }
   }
 }
 

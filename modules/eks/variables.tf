@@ -82,3 +82,12 @@ variable "viewer_principal_arns" {
   type        = map(string)
   default     = {}
 }
+
+variable "namespace_editor_principals" {
+  description = "Principals IAM com permissao de edicao restrita a namespaces, indexados por um nome estavel."
+  type = map(object({
+    principal_arn = string
+    namespaces    = list(string)
+  }))
+  default = {}
+}
