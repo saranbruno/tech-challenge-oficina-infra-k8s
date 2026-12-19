@@ -195,7 +195,7 @@ Para desligar o ambiente, destrua na ordem `homolog`, `production` e `shared`. O
 ### Recursos do stack compartilhado
 
 - VPC `10.40.0.0/16` em duas AZs, com subnets públicas para os nós e privadas para o plano de controle, o RDS e a Function. As subnets privadas não têm rota para a internet.
-- VPC Interface Endpoint do Secrets Manager, com DNS privado, numa subnet privada; o Security Group da Function só sai para esse endpoint (443) e para as subnets privadas (5432). O Security Group padrão da VPC fica sem regras.
+- VPC Interface Endpoint do Secrets Manager, com DNS privado, numa subnet privada; o Security Group da Function só sai para esse endpoint (443) e para as subnets privadas (5432). Como o DNS privado vale para toda a VPC, o Security Group do endpoint aceita 443 da Function e do Security Group do cluster, usado pelos nós e pelos pods (External Secrets Operator e Job de provisionamento do banco). O Security Group padrão da VPC fica sem regras.
 - EKS 1.37, a versão padrão do EKS em 2026-12-17, com política de suporte `STANDARD` para não entrar em suporte estendido pago. Endpoint da API público e privado; a autenticação é feita somente por access entries.
 - Managed node group `c7i-flex.large` (2 vCPU e 4 GiB; mínimo 1, máximo 3) em AL2023, com IMDSv2 obrigatório, volume gp3 criptografado e `maxPods` 110, habilitado pela prefix delegation do VPC CNI. A role dos nós tem `AmazonEKSWorkerNodePolicy`, `AmazonEKS_CNI_Policy` e `AmazonEC2ContainerRegistryPullOnly`.
 - Addons gerenciados VPC CNI, kube-proxy, CoreDNS e Metrics Server, com versões fixadas.

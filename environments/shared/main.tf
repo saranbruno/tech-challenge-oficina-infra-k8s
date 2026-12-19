@@ -28,6 +28,15 @@ module "network" {
   aws_region   = var.aws_region
 }
 
+resource "aws_vpc_security_group_ingress_rule" "endpoints_from_cluster" {
+  security_group_id            = module.network.vpc_endpoints_security_group_id
+  description                  = "HTTPS a partir dos pods e nos do cluster."
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+  referenced_security_group_id = module.eks.cluster_security_group_id
+}
+
 module "eks" {
   source = "../../modules/eks"
 
