@@ -210,6 +210,7 @@ Para desligar o ambiente, destrua na ordem `homolog`, `production` e `shared`. O
 | Role `tc-oficina-infra-k8s-production` (aplica o stack) | `AmazonEKSClusterAdminPolicy` |
 | Roles listadas em `CLUSTER_ADMIN_ROLE_NAMES` | `AmazonEKSClusterAdminPolicy` |
 | Roles `tc-oficina-infra-k8s-plan` e `-homolog` (somente plan do compartilhado) | `AmazonEKSAdminViewPolicy` |
+| Roles `tc-oficina-infra-db-homolog` e `-production` (Job de provisionamento do banco) | `AmazonEKSEditPolicy` restrita ao namespace do próprio ambiente |
 
 ```bash
 aws eks update-kubeconfig --name tc-oficina --region us-east-2
