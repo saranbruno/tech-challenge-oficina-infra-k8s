@@ -109,15 +109,16 @@ Os nós ficam em subnets públicas, sem NAT Gateway, e só recebem tráfego do p
 | Caminho | Conteúdo |
 | --- | --- |
 | `bootstrap/` | Fundação da conta, aplicada uma única vez localmente: bucket do state, OIDC do GitHub, roles por repositório e AWS Budget |
-| `environments/shared/` | Infraestrutura compartilhada entre os ambientes, aplicada pela `main`: rede, EKS, addons, ECR e namespaces |
+| `environments/shared/` | Infraestrutura compartilhada entre os ambientes, aplicada pela `main`: rede, EKS, addons, ECR, namespaces e RBAC de entrega da aplicação |
 | `modules/network/` | VPC, subnets públicas e privadas, Internet Gateway, rotas, Security Group da Function e VPC Endpoint do Secrets Manager |
 | `modules/eks/` | Cluster EKS, roles do cluster e dos nós, launch template, managed node group, addons gerenciados, provedor OIDC do IRSA e access entries |
 | `modules/platform-addons/` | Roles IRSA e releases Helm do Cluster Autoscaler, do AWS Load Balancer Controller e do External Secrets Operator |
 | `modules/ecr/` | Repositório ECR da aplicação com lifecycle policy |
 | `modules/internal-nlb/` | NLB interno do ambiente, Security Group, target group `ip` da aplicação com verificação em `/up`, listener TCP e liberação da porta 8000 no Security Group do cluster |
-| `modules/api-gateway/` | HTTP API, VPC Link e seu Security Group, JWT Authorizer do cliente, integração privada, rotas, stage `$default` com throttling e access logs JSON |
+| `modules/api-gateway/` | HTTP API, VPC Link e seu Security Group, integração privada da aplicação, integração da Function de autenticação, rotas, stage `$default` com throttling e access logs JSON |
+| `modules/application-runtime/` | Segredo da aplicação (write-only), role IRSA da ServiceAccount `oficina-api` e entrada de acesso da role de entrega no grupo do namespace |
 | `validation/node-scale-test.yaml` | Deployment temporário que força o Cluster Autoscaler a criar nós |
-| `environments/homolog/` | Borda de homologação (NLB interno e HTTP API), aplicada pela `staging`; lê as saídas do `shared` pelo state remoto |
+| `environments/homolog/` | Borda de homologação (NLB interno e HTTP API) e lado AWS da aplicação, aplicados pela `staging`; lê as saídas do `shared` pelo state remoto |
 | `environments/production/` | Borda de produção, aplicada pela `main` |
 | `.github/workflows/terraform.yml` | Validação, plan e apply |
 | `.github/workflows/destroy.yml` | Destruição manual e confirmada de um stack |
@@ -156,8 +157,9 @@ Recursos criados:
 
 - bucket S3 do state com versionamento, criptografia SSE-S3, bloqueio de acesso público, `BucketOwnerEnforced`, política que nega transporte sem TLS e expiração de versões antigas após 90 dias;
 - provedor OIDC `token.actions.githubusercontent.com`;
-- para `tech-challenge-oficina-infra-k8s` e `tech-challenge-oficina-infra-db`: role de plan (`ReadOnlyAccess`, leitura do state e escrita apenas dos arquivos `.tflock` do próprio prefixo), aceita somente em `pull_request`; e roles de apply `homolog` e `production` (`AdministratorAccess`), aceitas somente nos GitHub Environments de mesmo nome do repositório;
+- para `tech-challenge-oficina-infra-k8s`, `tech-challenge-oficina-infra-db` e `tech-challenge-oficina-lambda-auth`: role de plan (`ReadOnlyAccess`, leitura do state e escrita apenas dos arquivos `.tflock` do próprio prefixo), aceita somente em `pull_request`; e roles de apply `homolog` e `production` (`AdministratorAccess`), aceitas somente nos GitHub Environments de mesmo nome do repositório;
 - as condições de confiança usam o subject imutável do token OIDC do GitHub, `repo:<dono>@<id do dono>/<repositório>@<id do repositório>:...`, emitido por padrão nos repositórios novos; os identificadores numéricos são públicos e ficam nas variáveis `github_owner_id` e `repositories` (`gh api repos/<dono>/<repositório>/actions/oidc/customization/sub` mostra o prefixo esperado);
+- para `Tech-Challenge-Oficina` (aplicação): roles `tc-oficina-app-homolog` e `tc-oficina-app-production`, aceitas somente no GitHub Environment de mesmo nome, com privilégio mínimo: push e leitura de imagens só no repositório ECR `tech-challenge-oficina`, `eks:DescribeCluster` no `tc-oficina`, leitura do API Gateway e dos target groups para o smoke e `GetSecretValue` apenas em `tc-oficina/<ambiente>/app`. Dentro do cluster, a role entra pelo grupo `oficina:<ambiente>:deployers`, ligado ao ClusterRole `oficina-deployer` só no namespace do ambiente;
 - AWS Budget `tc-oficina-mensal` com alertas em 50%, 80% e 100% do gasto real e em 100% da previsão.
 
 A justificativa das permissões e o risco aceito estão na RFC de infraestrutura compartilhada e custo, no repositório da aplicação.
@@ -213,6 +215,9 @@ Para desligar o ambiente, destrua na ordem `homolog`, `production` e `shared`. O
 | Roles listadas em `CLUSTER_ADMIN_ROLE_NAMES` | `AmazonEKSClusterAdminPolicy` |
 | Roles `tc-oficina-infra-k8s-plan` e `-homolog` (somente plan do compartilhado) | `AmazonEKSAdminViewPolicy` |
 | Roles `tc-oficina-infra-db-homolog` e `-production` (Job de provisionamento do banco) | `AmazonEKSEditPolicy` restrita ao namespace do próprio ambiente |
+| Roles `tc-oficina-app-homolog` e `-production` (entrega da aplicação) | Grupo Kubernetes `oficina:<ambiente>:deployers`, ligado por RoleBinding ao ClusterRole `oficina-deployer` somente no namespace do ambiente |
+
+O ClusterRole `oficina-deployer` (stack `shared`) permite gerenciar ConfigMaps, Services, ServiceAccounts, Deployments, Jobs, HPAs, `SecretStore`, `ExternalSecret` e `TargetGroupBinding`, e só ler Pods, logs, eventos e ReplicaSets. Não dá acesso a `Secret` nem a RBAC. As políticas de acesso gerenciadas do EKS não cobrem recursos customizados, por isso a entrega usa grupo e RBAC. A entrada de acesso de cada role é criada pelo stack do ambiente apenas quando a role já existe no IAM, o que evita acoplar o apply ao bootstrap.
 
 ```bash
 aws eks update-kubeconfig --name tc-oficina --region us-east-2
@@ -246,8 +251,9 @@ flowchart LR
     Cliente["Cliente, administrador<br/>ou sistema externo"]
 
     subgraph APIGW["HTTP API tc-oficina-&lt;ambiente&gt; (stage $default)"]
-        AUTHZ["JWT Authorizer customer-jwt<br/>issuer: URL do próprio HTTP API<br/>audience: tech-challenge-oficina-api"]
-        RC["ANY /api/client/{proxy+}"]
+        AUTHZ["JWT Authorizer customer-jwt<br/>(criado pelo lambda-auth)"]
+        RC["ANY /api/client/{proxy+}<br/>(criada pelo lambda-auth)"]
+        RA["POST /auth, GET /.well-known/jwks.json,<br/>GET /.well-known/openid-configuration"]
         RO["ANY /api/admin/{proxy+}, POST /api/admin/auth/login,<br/>ANY /api/webhooks/{proxy+}, GET /docs,<br/>GET /docs/openapi.yaml, GET /up"]
         LOGS[("CloudWatch Logs<br/>/aws/apigateway/tc-oficina-&lt;ambiente&gt;")]
     end
@@ -261,6 +267,7 @@ flowchart LR
     end
 
     Cliente --> APIGW
+    RA --> FN["Function tc-oficina-&lt;ambiente&gt;-auth<br/>(lambda-auth)"]
     RC -- "token válido" --> LINK
     RC -. "sem token ou inválido: 401" .-> Cliente
     AUTHZ --- RC
@@ -271,26 +278,49 @@ flowchart LR
 
 | Rota | Authorizer | Destino |
 | --- | --- | --- |
-| `ANY /api/client/{proxy+}` | JWT do cliente | Aplicação, que revalida o token, o status do cliente e a posse da OS |
+| `ANY /api/client/{proxy+}` (stack do `lambda-auth`) | JWT do cliente | Aplicação, que revalida o token, o status do cliente e a posse da OS |
+| `POST /auth` | - | Function de autenticação, com limite reservado de autenticação |
+| `GET /.well-known/jwks.json`, `GET /.well-known/openid-configuration` | - | Function de autenticação |
 | `ANY /api/admin/{proxy+}` | - | Aplicação, que valida o JWT administrativo |
 | `POST /api/admin/auth/login` | - | Aplicação, com limite reservado de autenticação |
 | `ANY /api/webhooks/{proxy+}` | - | Aplicação, que valida a assinatura HMAC |
 | `GET /docs`, `GET /docs/openapi.yaml`, `GET /up` | - | Aplicação |
 
-Caminhos fora da tabela recebem 404 do próprio Gateway. As rotas da Function de autenticação (`POST /auth` e `/.well-known/*`) entram no Dia 10; o authorizer descobre o JWKS em `<issuer>/.well-known/openid-configuration`, publicado pela Function.
+Caminhos fora da tabela recebem 404 do próprio Gateway. As rotas da Function usam uma integração `AWS_PROXY` (payload 2.0, timeout de 10 s) com o nome determinístico `tc-oficina-<ambiente>-auth`. A Function, a permissão de invocação, o JWT Authorizer e a rota do cliente são criados pelo repositório `tech-challenge-oficina-lambda-auth`: a AWS só cria o authorizer com `<issuer>/.well-known/openid-configuration` respondendo, e o issuer é a URL deste HTTP API. As rotas de autenticação ficam aqui porque o throttling por rota pertence ao stage.
 
-- **Throttling:** stage com rajada de 100 e 50 requisições por segundo; rotas de autenticação com rajada de 10 e 5 por segundo (hoje o login administrativo; `POST /auth` no Dia 10).
+- **Throttling:** stage com rajada de 100 e 50 requisições por segundo; rotas de autenticação (`POST /api/admin/auth/login` e `POST /auth`) com rajada de 10 e 5 por segundo.
 - **Access logs:** JSON com `requestId`, `requestTime`, `ip`, `httpMethod`, `routeKey`, `path`, `protocol`, `status`, `responseLength`, `responseLatency`, `integrationStatus`, `integrationLatency`, `integrationError` e `authorizerError`, retidos por 7 dias.
 - **Isolamento de rede:** o NLB é interno e só aceita a porta 80 do Security Group do VPC Link; o Security Group do cluster só aceita a porta 8000 do Security Group do NLB.
-- **Registro dos pods:** o target group é do tipo `ip`, e os pods da aplicação são registrados pelo `TargetGroupBinding` do AWS Load Balancer Controller no namespace do ambiente (Dia 9). Até lá, o Gateway devolve 503 nas rotas da aplicação.
-- **Saídas usadas pelos outros repositórios:** `api_endpoint`, `jwt_issuer`, `jwt_audience`, `customer_jwks_url`, `api_execution_arn`, `target_group_arn`, `nlb_listener_arn`, `authorizer_id` e `access_log_group_name`.
+- **Registro dos pods:** o target group é do tipo `ip`, e os pods da aplicação são registrados pelo `TargetGroupBinding` do AWS Load Balancer Controller no namespace do ambiente (pelo nome do target group). Sem pods registrados, o Gateway devolve 503 nas rotas da aplicação.
+- **Saídas usadas pelos outros repositórios:** `api_endpoint`, `jwt_issuer`, `jwt_audience`, `customer_jwks_url`, `api_execution_arn`, `application_integration_id`, `authentication_function_arn`, `target_group_arn`, `nlb_listener_arn`, `access_log_group_name`, `application_runtime_role_arn` e `application_secret_name`.
 - **Custo:** um NLB por ambiente, a US$ 0,0225 por hora mais o uso (LCU), enquanto o ambiente estiver ligado; HTTP API cobrado por requisição; VPC Link sem custo por hora.
+
+### Aplicação no namespace do ambiente
+
+O módulo `application-runtime` prepara o lado AWS da aplicação em cada ambiente:
+
+- segredo `tc-oficina/<ambiente>/app` com `APP_KEY`, `JWT_SECRET`, `SERVICE_ORDER_WEBHOOK_SECRET` e `ADMIN_PASSWORD`, gerados por recursos efêmeros e gravados por argumento write-only (`secret_string_wo`), fora do state e do plano; incrementar `secret_version` rotaciona os valores;
+- role IRSA `tc-oficina-<ambiente>-app-runtime`, aceita somente pela ServiceAccount `<ambiente>:oficina-api`, com leitura apenas de `tc-oficina/<ambiente>/app` e `tc-oficina/<ambiente>/database/app`;
+- entrada de acesso ao cluster da role de entrega `tc-oficina-app-<ambiente>` no grupo `oficina:<ambiente>:deployers`.
+
+A aplicação aplica no namespace a ServiceAccount com a role IRSA, o `SecretStore` do External Secrets Operator autenticado por essa ServiceAccount, o `ExternalSecret` e o `TargetGroupBinding`. O `ExternalSecret` junta a credencial do banco do `infra-db` com as chaves da aplicação. O controller do ESO não precisa ler os segredos com a própria role.
 
 ## Desligamento e religamento
 
-Para desligar o ambiente, rode `destroy.yml` na ordem: no `tech-challenge-oficina-infra-db`, `homolog` (a partir da `staging`) e `production` (a partir da `main`), depois `shared`; neste repositório, `homolog` e `production`, depois `shared`. Antes, confira que o cluster não tem LoadBalancer, volume ou outro recurso criado fora do Terraform.
+Para desligar o ambiente, rode `destroy.yml` na ordem:
+1. no `tech-challenge-oficina-lambda-auth`, `homolog` (a partir da `staging`) e `production` (a partir da `main`);
+2. no `tech-challenge-oficina-infra-db`, `homolog` e `production`, depois `shared`;
+3. neste repositório, `homolog` e `production`, depois `shared`.
 
-Para religar, reexecute os últimos runs verdes do `terraform.yml`: `main` e depois `staging` deste repositório; em seguida `main` e depois `staging` do `infra-db`, que também reexecutam o Job de provisionamento dos schemas. Com o ambiente desligado, um push na `staging` falha ao aplicar `homolog`, porque o stack lê as saídas do `shared`.
+Antes, confira que o cluster não tem LoadBalancer, volume ou outro recurso criado fora do Terraform. Os recursos da aplicação nos namespaces somem com o cluster; o ECR é removido com as imagens (`force_delete`).
+
+Para religar, reexecute os últimos runs verdes, nesta ordem:
+1. o `terraform.yml` deste repositório, `main` e depois `staging`;
+2. o do `infra-db`, `main` e depois `staging`, que também reexecutam o Job de provisionamento dos schemas;
+3. a entrega contínua da aplicação, `main` e depois `staging`: ela recria os recursos dos namespaces, publica a imagem de novo e lê a nova URL do HTTP API;
+4. o `deploy.yml` do `lambda-auth`, `main` e depois `staging`, cujo smoke exige a aplicação no ar.
+
+Com o ambiente desligado, um push na `staging` falha ao aplicar `homolog`, porque o stack lê as saídas do `shared`.
 
 ## Validação local
 
