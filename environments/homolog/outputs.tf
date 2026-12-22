@@ -72,3 +72,18 @@ output "target_group_arn" {
   description = "Target group da aplicacao, usado pelo TargetGroupBinding do namespace do ambiente."
   value       = module.internal_nlb.target_group_arn
 }
+
+output "application_runtime_role_arn" {
+  description = "Role IRSA da ServiceAccount oficina-api."
+  value       = module.application_runtime.runtime_role_arn
+}
+
+output "application_secret_name" {
+  description = "Segredo com as chaves da aplicacao no ambiente."
+  value       = module.application_runtime.secret_name
+}
+
+output "application_delivery_principals" {
+  description = "Roles de entrega com acesso ao namespace do ambiente."
+  value       = module.application_runtime.delivery_access_principals
+}

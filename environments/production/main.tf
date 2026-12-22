@@ -43,3 +43,15 @@ module "api_gateway" {
 
   customer_jwt_authorizer_enabled = var.customer_jwt_authorizer_enabled
 }
+
+module "application_runtime" {
+  source = "../../modules/application-runtime"
+
+  name               = local.name
+  environment        = local.environment
+  cluster_name       = local.shared.cluster_name
+  oidc_provider_arn  = local.shared.oidc_provider_arn
+  oidc_issuer_url    = local.shared.oidc_issuer_url
+  delivery_role_name = "tc-oficina-app-${local.environment}"
+  deployer_group     = "oficina:${local.environment}:deployers"
+}
