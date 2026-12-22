@@ -102,7 +102,7 @@ flowchart TB
     SGL --> VPCE
 ```
 
-Os nós ficam em subnets públicas, sem NAT Gateway, e só recebem tráfego do próprio cluster; a justificativa e a mitigação estão na RFC de rede, no repositório da aplicação. API Gateway e observabilidade são acrescentados aqui nos dias em que forem criados.
+Os nós ficam em subnets públicas, sem NAT Gateway, e só recebem tráfego do próprio cluster; a justificativa e a mitigação estão na RFC de rede, no repositório da aplicação. A borda de cada ambiente (API Gateway, VPC Link e NLB interno) está em [Borda por ambiente](#borda-por-ambiente); a observabilidade é acrescentada aqui nos dias em que for criada.
 
 ## Estrutura
 
@@ -114,9 +114,11 @@ Os nós ficam em subnets públicas, sem NAT Gateway, e só recebem tráfego do p
 | `modules/eks/` | Cluster EKS, roles do cluster e dos nós, launch template, managed node group, addons gerenciados, provedor OIDC do IRSA e access entries |
 | `modules/platform-addons/` | Roles IRSA e releases Helm do Cluster Autoscaler, do AWS Load Balancer Controller e do External Secrets Operator |
 | `modules/ecr/` | Repositório ECR da aplicação com lifecycle policy |
+| `modules/internal-nlb/` | NLB interno do ambiente, Security Group, target group `ip` da aplicação com verificação em `/up`, listener TCP e liberação da porta 8000 no Security Group do cluster |
+| `modules/api-gateway/` | HTTP API, VPC Link e seu Security Group, JWT Authorizer do cliente, integração privada, rotas, stage `$default` com throttling e access logs JSON |
 | `validation/node-scale-test.yaml` | Deployment temporário que força o Cluster Autoscaler a criar nós |
-| `environments/homolog/` | Recursos exclusivos de homologação, aplicados pela `staging` |
-| `environments/production/` | Recursos exclusivos de produção, aplicados pela `main` |
+| `environments/homolog/` | Borda de homologação (NLB interno e HTTP API), aplicada pela `staging`; lê as saídas do `shared` pelo state remoto |
+| `environments/production/` | Borda de produção, aplicada pela `main` |
 | `.github/workflows/terraform.yml` | Validação, plan e apply |
 | `.github/workflows/destroy.yml` | Destruição manual e confirmada de um stack |
 
@@ -235,11 +237,66 @@ Com o stack compartilhado ligado em `us-east-2`, preços de tabela sob demanda: 
 
 A conta está no plano Free da AWS, que só aceita tipos de instância elegíveis ao Free Tier (`aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true`): `t3.medium` é recusado em `RunInstances`, e `c7i-flex.large` é o tipo elegível com a mesma capacidade (2 vCPU e 4 GiB). Numa conta paga, `node_instance_type = "t3.medium"` reduz o custo do nó pela metade. A medição real fica no progresso do projeto.
 
+## Borda por ambiente
+
+Cada ambiente (`environments/homolog` e `environments/production`) cria a própria entrada pública, com os módulos `internal-nlb` e `api-gateway`:
+
+```mermaid
+flowchart LR
+    Cliente["Cliente, administrador<br/>ou sistema externo"]
+
+    subgraph APIGW["HTTP API tc-oficina-&lt;ambiente&gt; (stage $default)"]
+        AUTHZ["JWT Authorizer customer-jwt<br/>issuer: URL do próprio HTTP API<br/>audience: tech-challenge-oficina-api"]
+        RC["ANY /api/client/{proxy+}"]
+        RO["ANY /api/admin/{proxy+}, POST /api/admin/auth/login,<br/>ANY /api/webhooks/{proxy+}, GET /docs,<br/>GET /docs/openapi.yaml, GET /up"]
+        LOGS[("CloudWatch Logs<br/>/aws/apigateway/tc-oficina-&lt;ambiente&gt;")]
+    end
+
+    subgraph VPC["VPC compartilhada"]
+        subgraph PRIV["Subnets privadas"]
+            LINK["VPC Link<br/>SG: saída 80 para o NLB"]
+            NLB["NLB interno tc-oficina-&lt;ambiente&gt;-nlb<br/>listener TCP 80<br/>SG: entrada 80 do VPC Link"]
+        end
+        TG["Target group tc-oficina-&lt;ambiente&gt;-app<br/>tipo ip, porta 8000, saúde em /up"]
+    end
+
+    Cliente --> APIGW
+    RC -- "token válido" --> LINK
+    RC -. "sem token ou inválido: 401" .-> Cliente
+    AUTHZ --- RC
+    RO --> LINK
+    APIGW --> LOGS
+    LINK --> NLB --> TG
+```
+
+| Rota | Authorizer | Destino |
+| --- | --- | --- |
+| `ANY /api/client/{proxy+}` | JWT do cliente | Aplicação, que revalida o token, o status do cliente e a posse da OS |
+| `ANY /api/admin/{proxy+}` | - | Aplicação, que valida o JWT administrativo |
+| `POST /api/admin/auth/login` | - | Aplicação, com limite reservado de autenticação |
+| `ANY /api/webhooks/{proxy+}` | - | Aplicação, que valida a assinatura HMAC |
+| `GET /docs`, `GET /docs/openapi.yaml`, `GET /up` | - | Aplicação |
+
+Caminhos fora da tabela recebem 404 do próprio Gateway. As rotas da Function de autenticação (`POST /auth` e `/.well-known/*`) entram no Dia 10; o authorizer descobre o JWKS em `<issuer>/.well-known/openid-configuration`, publicado pela Function.
+
+- **Throttling:** stage com rajada de 100 e 50 requisições por segundo; rotas de autenticação com rajada de 10 e 5 por segundo (hoje o login administrativo; `POST /auth` no Dia 10).
+- **Access logs:** JSON com `requestId`, `requestTime`, `ip`, `httpMethod`, `routeKey`, `path`, `protocol`, `status`, `responseLength`, `responseLatency`, `integrationStatus`, `integrationLatency`, `integrationError` e `authorizerError`, retidos por 7 dias.
+- **Isolamento de rede:** o NLB é interno e só aceita a porta 80 do Security Group do VPC Link; o Security Group do cluster só aceita a porta 8000 do Security Group do NLB.
+- **Registro dos pods:** o target group é do tipo `ip`, e os pods da aplicação são registrados pelo `TargetGroupBinding` do AWS Load Balancer Controller no namespace do ambiente (Dia 9). Até lá, o Gateway devolve 503 nas rotas da aplicação.
+- **Saídas usadas pelos outros repositórios:** `api_endpoint`, `jwt_issuer`, `jwt_audience`, `customer_jwks_url`, `api_execution_arn`, `target_group_arn`, `nlb_listener_arn`, `authorizer_id` e `access_log_group_name`.
+- **Custo:** um NLB por ambiente, a US$ 0,0225 por hora mais o uso (LCU), enquanto o ambiente estiver ligado; HTTP API cobrado por requisição; VPC Link sem custo por hora.
+
+## Desligamento e religamento
+
+Para desligar o ambiente, rode `destroy.yml` na ordem: no `tech-challenge-oficina-infra-db`, `homolog` (a partir da `staging`) e `production` (a partir da `main`), depois `shared`; neste repositório, `homolog` e `production`, depois `shared`. Antes, confira que o cluster não tem LoadBalancer, volume ou outro recurso criado fora do Terraform.
+
+Para religar, reexecute os últimos runs verdes do `terraform.yml`: `main` e depois `staging` deste repositório; em seguida `main` e depois `staging` do `infra-db`, que também reexecutam o Job de provisionamento dos schemas. Com o ambiente desligado, um push na `staging` falha ao aplicar `homolog`, porque o stack lê as saídas do `shared`.
+
 ## Validação local
 
 ```bash
 terraform fmt -check -recursive
-for dir in bootstrap environments/shared environments/homolog environments/production modules/network modules/eks modules/platform-addons modules/ecr; do
+for dir in bootstrap environments/shared environments/homolog environments/production modules/network modules/eks modules/platform-addons modules/ecr modules/internal-nlb modules/api-gateway; do
   terraform -chdir="$dir" init -backend=false
   terraform -chdir="$dir" validate
 done
@@ -257,6 +314,6 @@ Validação do cluster em 2026-12-18:
 - Cluster Autoscaler, AWS Load Balancer Controller (2 réplicas), External Secrets Operator (controller, webhook e cert-controller), CoreDNS, VPC CNI e kube-proxy em `Running`;
 - teste de escala de nós (`validation/node-scale-test.yaml`): `pod triggered scale-up: 1->3 (max: 3)` e os três pods em `Running` em 45 segundos; após a remoção do Deployment, `Scale-down: removing empty node` para os dois nós extras cerca de 5 minutos depois, voltando a um nó;
 - acesso do pipeline do `infra-db` restrito ao namespace do próprio ambiente (`AmazonEKSEditPolicy`) e entrada 443 do cluster no VPC Endpoint do Secrets Manager, aplicados pela `main` no Dia 4, em 2026-12-19; o Job de provisionamento do banco concluiu nos dois namespaces;
-- ECR: push e pull de imagem de teste, pull pelo nó do cluster, tag imutável recusando sobrescrita e scan no push `COMPLETE`; a imagem de teste foi apagada. O API Gateway entra no Dia 8, as notificações no Dia 11 e a observabilidade nos Dias 12 e 13.
+- ECR: push e pull de imagem de teste, pull pelo nó do cluster, tag imutável recusando sobrescrita e scan no push `COMPLETE`; a imagem de teste foi apagada. As notificações entram no Dia 11 e a observabilidade nos Dias 12 e 13.
 
 A conta usada está no plano Free da AWS, limitado à região de origem `us-east-2` por uma Service Control Policy da AWS. O Amazon Data Firehose é negado por essa política, o que afeta o envio de métricas e logs ao New Relic previsto para o Dia 12.
