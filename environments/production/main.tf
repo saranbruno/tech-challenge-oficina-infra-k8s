@@ -40,4 +40,6 @@ module "api_gateway" {
   nlb_listener_arn      = module.internal_nlb.listener_arn
   nlb_security_group_id = module.internal_nlb.security_group_id
   jwt_audience          = var.jwt_audience
+
+  customer_jwt_authorizer_enabled = var.customer_jwt_authorizer_enabled
 }

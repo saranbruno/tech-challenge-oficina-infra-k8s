@@ -39,6 +39,12 @@ variable "nlb_listener_port" {
   default     = 80
 }
 
+variable "customer_jwt_authorizer_enabled" {
+  description = "Cria o JWT Authorizer e a rota do cliente. A AWS exige que <issuer>/.well-known/openid-configuration responda na criacao do authorizer, e esse documento e publicado pela Function de autenticacao no proprio HTTP API."
+  type        = bool
+  default     = false
+}
+
 variable "jwt_audience" {
   description = "Audiencia exigida no JWT do cliente, igual a emitida pela Function e validada pela aplicacao."
   type        = string

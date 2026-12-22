@@ -14,3 +14,9 @@ variable "jwt_audience" {
   type        = string
   default     = "tech-challenge-oficina-api"
 }
+
+variable "customer_jwt_authorizer_enabled" {
+  description = "Liga o JWT Authorizer e a rota /api/client/{proxy+}; exige a descoberta OpenID publicada pela Function no HTTP API do ambiente."
+  type        = bool
+  default     = false
+}

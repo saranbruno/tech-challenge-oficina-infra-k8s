@@ -1,13 +1,16 @@
 locals {
-  application_routes = {
-    client   = { route_key = "ANY /api/client/{proxy+}", authorized = true }
+  client_routes = var.customer_jwt_authorizer_enabled ? {
+    client = { route_key = "ANY /api/client/{proxy+}", authorized = true }
+  } : {}
+
+  application_routes = merge(local.client_routes, {
     admin    = { route_key = "ANY /api/admin/{proxy+}", authorized = false }
     login    = { route_key = "POST /api/admin/auth/login", authorized = false }
     webhooks = { route_key = "ANY /api/webhooks/{proxy+}", authorized = false }
     docs     = { route_key = "GET /docs", authorized = false }
     openapi  = { route_key = "GET /docs/openapi.yaml", authorized = false }
     health   = { route_key = "GET /up", authorized = false }
-  }
+  })
 
   authentication_route_keys = [local.application_routes.login.route_key]
 
@@ -61,6 +64,8 @@ resource "aws_apigatewayv2_api" "this" {
 }
 
 resource "aws_apigatewayv2_authorizer" "customer_jwt" {
+  count = var.customer_jwt_authorizer_enabled ? 1 : 0
+
   api_id           = aws_apigatewayv2_api.this.id
   name             = "customer-jwt"
   authorizer_type  = "JWT"
@@ -91,7 +96,7 @@ resource "aws_apigatewayv2_route" "application" {
   route_key          = each.value.route_key
   target             = "integrations/${aws_apigatewayv2_integration.application.id}"
   authorization_type = each.value.authorized ? "JWT" : "NONE"
-  authorizer_id      = each.value.authorized ? aws_apigatewayv2_authorizer.customer_jwt.id : null
+  authorizer_id      = each.value.authorized ? aws_apigatewayv2_authorizer.customer_jwt[0].id : null
 }
 
 resource "aws_cloudwatch_log_group" "access" {

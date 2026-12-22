@@ -14,8 +14,8 @@ output "execution_arn" {
 }
 
 output "authorizer_id" {
-  description = "JWT Authorizer das rotas do cliente."
-  value       = aws_apigatewayv2_authorizer.customer_jwt.id
+  description = "JWT Authorizer das rotas do cliente, nulo enquanto desligado."
+  value       = one(aws_apigatewayv2_authorizer.customer_jwt[*].id)
 }
 
 output "jwt_issuer" {
