@@ -43,9 +43,14 @@ output "customer_jwks_url" {
   value       = "${module.api_gateway.api_endpoint}/.well-known/jwks.json"
 }
 
-output "authorizer_id" {
-  description = "JWT Authorizer das rotas do cliente."
-  value       = module.api_gateway.authorizer_id
+output "application_integration_id" {
+  description = "Integracao da aplicacao, alvo da rota protegida do cliente."
+  value       = module.api_gateway.application_integration_id
+}
+
+output "authentication_function_arn" {
+  description = "Function de autenticacao esperada pelas rotas de autenticacao."
+  value       = module.api_gateway.authentication_function_arn
 }
 
 output "vpc_link_id" {

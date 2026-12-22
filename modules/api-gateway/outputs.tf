@@ -13,9 +13,14 @@ output "execution_arn" {
   value       = aws_apigatewayv2_api.this.execution_arn
 }
 
-output "authorizer_id" {
-  description = "JWT Authorizer das rotas do cliente, nulo enquanto desligado."
-  value       = one(aws_apigatewayv2_authorizer.customer_jwt[*].id)
+output "application_integration_id" {
+  description = "Integracao da aplicacao no EKS, usada pela rota protegida do cliente criada pelo repositorio lambda-auth."
+  value       = aws_apigatewayv2_integration.application.id
+}
+
+output "authentication_function_arn" {
+  description = "Function de autenticacao esperada pelas rotas de autenticacao."
+  value       = local.authentication_function_arn
 }
 
 output "jwt_issuer" {

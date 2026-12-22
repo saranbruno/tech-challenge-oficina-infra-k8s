@@ -41,7 +41,7 @@ module "api_gateway" {
   nlb_security_group_id = module.internal_nlb.security_group_id
   jwt_audience          = var.jwt_audience
 
-  customer_jwt_authorizer_enabled = var.customer_jwt_authorizer_enabled
+  authentication_function_name = "${local.name}-auth"
 }
 
 module "application_runtime" {

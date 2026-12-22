@@ -1,18 +1,28 @@
+data "aws_caller_identity" "current" {}
+
+data "aws_partition" "current" {}
+
+data "aws_region" "current" {}
+
 locals {
-  client_routes = var.customer_jwt_authorizer_enabled ? {
-    client = { route_key = "ANY /api/client/{proxy+}", authorized = true }
-  } : {}
+  application_routes = {
+    admin    = "ANY /api/admin/{proxy+}"
+    login    = "POST /api/admin/auth/login"
+    webhooks = "ANY /api/webhooks/{proxy+}"
+    docs     = "GET /docs"
+    openapi  = "GET /docs/openapi.yaml"
+    health   = "GET /up"
+  }
 
-  application_routes = merge(local.client_routes, {
-    admin    = { route_key = "ANY /api/admin/{proxy+}", authorized = false }
-    login    = { route_key = "POST /api/admin/auth/login", authorized = false }
-    webhooks = { route_key = "ANY /api/webhooks/{proxy+}", authorized = false }
-    docs     = { route_key = "GET /docs", authorized = false }
-    openapi  = { route_key = "GET /docs/openapi.yaml", authorized = false }
-    health   = { route_key = "GET /up", authorized = false }
-  })
+  authentication_routes = {
+    token     = "POST /auth"
+    jwks      = "GET /.well-known/jwks.json"
+    discovery = "GET /.well-known/openid-configuration"
+  }
 
-  authentication_route_keys = [local.application_routes.login.route_key]
+  authentication_route_keys = [local.application_routes.login, local.authentication_routes.token]
+
+  authentication_function_arn = "arn:${data.aws_partition.current.partition}:lambda:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:function:${var.authentication_function_name}"
 
   access_log_format = {
     requestId          = "$context.requestId"
@@ -63,20 +73,6 @@ resource "aws_apigatewayv2_api" "this" {
   protocol_type = "HTTP"
 }
 
-resource "aws_apigatewayv2_authorizer" "customer_jwt" {
-  count = var.customer_jwt_authorizer_enabled ? 1 : 0
-
-  api_id           = aws_apigatewayv2_api.this.id
-  name             = "customer-jwt"
-  authorizer_type  = "JWT"
-  identity_sources = ["$request.header.Authorization"]
-
-  jwt_configuration {
-    issuer   = aws_apigatewayv2_api.this.api_endpoint
-    audience = [var.jwt_audience]
-  }
-}
-
 resource "aws_apigatewayv2_integration" "application" {
   api_id                 = aws_apigatewayv2_api.this.id
   description            = "Aplicacao no EKS pelo NLB interno."
@@ -92,11 +88,26 @@ resource "aws_apigatewayv2_integration" "application" {
 resource "aws_apigatewayv2_route" "application" {
   for_each = local.application_routes
 
-  api_id             = aws_apigatewayv2_api.this.id
-  route_key          = each.value.route_key
-  target             = "integrations/${aws_apigatewayv2_integration.application.id}"
-  authorization_type = each.value.authorized ? "JWT" : "NONE"
-  authorizer_id      = each.value.authorized ? aws_apigatewayv2_authorizer.customer_jwt[0].id : null
+  api_id    = aws_apigatewayv2_api.this.id
+  route_key = each.value
+  target    = "integrations/${aws_apigatewayv2_integration.application.id}"
+}
+
+resource "aws_apigatewayv2_integration" "authentication" {
+  api_id                 = aws_apigatewayv2_api.this.id
+  description            = "Function de autenticacao do cliente."
+  integration_type       = "AWS_PROXY"
+  integration_uri        = local.authentication_function_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 10000
+}
+
+resource "aws_apigatewayv2_route" "authentication" {
+  for_each = local.authentication_routes
+
+  api_id    = aws_apigatewayv2_api.this.id
+  route_key = each.value
+  target    = "integrations/${aws_apigatewayv2_integration.authentication.id}"
 }
 
 resource "aws_cloudwatch_log_group" "access" {
@@ -129,5 +140,5 @@ resource "aws_apigatewayv2_stage" "default" {
     format          = jsonencode(local.access_log_format)
   }
 
-  depends_on = [aws_apigatewayv2_route.application]
+  depends_on = [aws_apigatewayv2_route.application, aws_apigatewayv2_route.authentication]
 }
