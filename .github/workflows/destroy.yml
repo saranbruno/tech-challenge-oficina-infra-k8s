@@ -41,6 +41,7 @@ jobs:
       id-token: write
     env:
       TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+      TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
       STACK: ${{ inputs.stack }}
       STACK_DIR: environments/${{ inputs.stack }}
     steps:

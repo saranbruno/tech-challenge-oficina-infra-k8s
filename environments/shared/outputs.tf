@@ -97,3 +97,8 @@ output "namespaces" {
   description = "Namespaces dos ambientes."
   value       = sort([for namespace in kubernetes_namespace_v1.environment : namespace.metadata[0].name])
 }
+
+output "deployer_groups" {
+  description = "Grupo Kubernetes de entrega da aplicacao por namespace."
+  value       = { for environment, binding in kubernetes_role_binding_v1.deployer : environment => binding.subject[0].name }
+}

@@ -22,3 +22,8 @@ output "budget_name" {
   description = "Nome do AWS Budget mensal."
   value       = aws_budgets_budget.monthly.name
 }
+
+output "application_role_arns" {
+  description = "Roles de entrega continua da aplicacao por ambiente."
+  value       = { for environment, role in aws_iam_role.application : environment => role.arn }
+}
